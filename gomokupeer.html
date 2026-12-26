@@ -1,0 +1,1051 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>線上五子棋 — 4 碼房號連線對戰</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-paper: #f6f0e4;
+      --ink: #2c241d;
+      --ink-soft: #6e5f50;
+      --wood-light: #e7c691;
+      --wood-dark: #c99b5d;
+      --accent: #a63429;
+      --gold: #d4a13e;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background:
+        radial-gradient(circle at top left, rgba(212, 161, 62, 0.14), transparent 42%),
+        radial-gradient(circle at bottom right, rgba(166, 52, 41, 0.08), transparent 45%),
+        var(--bg-paper);
+      color: var(--ink);
+      font-family: 'Noto Sans TC', system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+    }
+
+    .serif-title {
+      font-family: 'Noto Serif TC', Georgia, serif;
+    }
+
+    .card {
+      background: rgba(255, 252, 245, 0.92);
+      border: 1px solid rgba(138, 102, 58, 0.22);
+      box-shadow: 0 8px 24px rgba(60, 40, 20, 0.08);
+    }
+
+    .board-frame {
+      background: linear-gradient(145deg, #d8ad6e, #b88446);
+      border: 2px solid #7d5324;
+      box-shadow:
+        0 14px 30px rgba(55, 34, 14, 0.28),
+        inset 0 2px 4px rgba(255, 240, 205, 0.45);
+    }
+
+    canvas#boardCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: manipulation;
+      cursor: pointer;
+    }
+
+    .dot-status {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      display: inline-block;
+    }
+
+    .dot-offline { background: #9ca3af; }
+    .dot-connecting { background: #f59e0b; animation: pulseDot 1.1s infinite; }
+    .dot-online { background: #10b981; box-shadow: 0 0 8px rgba(16, 185, 129, 0.7); }
+    .dot-error { background: #ef4444; }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.82); }
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #b83d30, #8f281e);
+      color: #fffaf2;
+      box-shadow: 0 4px 12px rgba(166, 52, 41, 0.28);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      filter: brightness(1.06);
+    }
+
+    .btn-secondary {
+      background: #fffaf0;
+      color: var(--ink);
+      border: 1px solid rgba(138, 102, 58, 0.35);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: #f3e8d4;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .toast {
+      transition: opacity 0.22s ease, transform 0.22s ease;
+    }
+  </style>
+</head>
+<body class="py-3 px-2.5 sm:py-6 sm:px-4">
+  <div class="max-w-xl mx-auto flex flex-col gap-3 sm:gap-4">
+
+    <!-- 標題 -->
+    <header class="text-center pt-1">
+      <h1 class="serif-title text-2xl sm:text-3xl font-bold tracking-wider text-[#2c241d]">
+        線上五子棋
+      </h1>
+      <p class="text-xs sm:text-sm text-[#6e5f50] mt-0.5">
+        PeerJS 點對點連線・輸入 4 碼房號即刻開戰
+      </p>
+    </header>
+
+    <!-- 模式切換 & 連線大廳 -->
+    <section class="card rounded-2xl p-3 sm:p-4 flex flex-col gap-3">
+      <!-- 模式切換 -->
+      <div class="grid grid-cols-2 gap-1.5 bg-[#efe5d1] p-1 rounded-xl">
+        <button id="modeOnlineBtn" type="button"
+          class="py-2 rounded-lg text-xs sm:text-sm font-bold transition bg-[#2c241d] text-[#fffaf2] shadow">
+          🌐 線上連線 (PeerJS)
+        </button>
+        <button id="modeLocalBtn" type="button"
+          class="py-2 rounded-lg text-xs sm:text-sm font-bold transition text-[#6e5f50]">
+          🤝 同機雙人
+        </button>
+      </div>
+
+      <!-- 線上大廳區塊 -->
+      <div id="onlineLobby" class="flex flex-col gap-3">
+        <!-- 狀態列 -->
+        <div class="flex items-center justify-between gap-2 bg-[#f8f2e6] border border-[#e3d4b9] rounded-xl px-3 py-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="statusDot" class="dot-status dot-offline shrink-0"></span>
+            <span id="statusText" class="text-xs sm:text-sm font-medium text-[#3d3126] truncate">
+              未連線 — 建立房間或輸入房號
+            </span>
+          </div>
+          <button id="leaveRoomBtn" type="button"
+            class="hidden shrink-0 text-xs font-bold text-[#a63429] bg-white border border-[#e0b8b3] rounded-lg px-2.5 py-1 active:scale-95">
+            離開房間
+          </button>
+        </div>
+
+        <!-- 未連線時：建立 / 加入 -->
+        <div id="lobbyControls" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button id="createRoomBtn" type="button"
+            class="btn-primary rounded-xl py-2.5 px-4 text-sm font-bold active:scale-[0.98] transition flex items-center justify-center gap-1.5">
+            <span>🏠</span><span>建立房間（產生 4 碼）</span>
+          </button>
+
+          <div class="flex gap-1.5">
+            <input id="joinCodeInput" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4"
+              placeholder="輸入 4 碼房號"
+              class="flex-1 min-w-0 bg-white border border-[#c8b28d] rounded-xl px-3 py-2 text-center text-base font-bold tracking-[0.25em] text-[#2c241d] outline-none focus:border-[#a63429]" />
+            <button id="joinRoomBtn" type="button"
+              class="btn-secondary rounded-xl px-4 py-2 text-sm font-bold active:scale-[0.98] transition shrink-0">
+              加入
+            </button>
+          </div>
+        </div>
+
+        <!-- 已建立房間等待中：顯示大房號 -->
+        <div id="roomCodeDisplay" class="hidden bg-[#fff9ec] border-2 border-dashed border-[#c99b5d] rounded-xl p-3 flex items-center justify-between gap-3">
+          <div>
+            <div class="text-[11px] font-bold text-[#8a663a] tracking-wide">你的房間號碼</div>
+            <div id="roomCodeText" class="text-3xl sm:text-4xl font-bold tracking-[0.28em] text-[#a63429] leading-tight mt-0.5">
+              ----
+            </div>
+          </div>
+          <button id="copyCodeBtn" type="button"
+            class="btn-secondary rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold active:scale-95 transition">
+            📋 複製房號
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 回合狀態與計分板 -->
+    <section class="card rounded-2xl px-3 py-2.5 sm:px-4 sm:py-3 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div id="turnStoneIcon" class="w-6 h-6 rounded-full bg-gradient-to-br from-[#555] to-[#111] shadow border border-black/30 shrink-0"></div>
+        <div class="leading-tight min-w-0">
+          <div id="myRoleBadge" class="text-[11px] font-bold text-[#8a663a]">同機模式</div>
+          <div id="turnText" class="text-sm sm:text-base font-bold text-[#2c241d] truncate">黑棋先手</div>
+        </div>
+      </div>
+
+      <!-- 計分板 -->
+      <div class="flex items-center gap-2 text-xs font-bold bg-[#f5ecda] border border-[#e2d2b5] rounded-xl px-2.5 py-1.5">
+        <span class="flex items-center gap-1">
+          <span class="w-2.5 h-2.5 rounded-full bg-[#1a1a1a] inline-block"></span>
+          <span id="scoreBlack">0</span>
+        </span>
+        <span class="text-[#bfa988]">|</span>
+        <span class="flex items-center gap-1">
+          <span class="w-2.5 h-2.5 rounded-full bg-white border border-gray-400 inline-block"></span>
+          <span id="scoreWhite">0</span>
+        </span>
+        <span class="text-[#bfa988]">|</span>
+        <span class="text-[#6e5f50]">和 <span id="scoreDraw">0</span></span>
+      </div>
+    </section>
+
+    <!-- 棋盤區 -->
+    <main class="flex justify-center">
+      <div class="board-frame rounded-2xl p-2 sm:p-3 w-full max-w-[520px] aspect-square">
+        <canvas id="boardCanvas" aria-label="五子棋棋盤"></canvas>
+      </div>
+    </main>
+
+    <!-- 底部操作按鈕 -->
+    <section class="grid grid-cols-3 gap-2">
+      <button id="undoBtn" type="button"
+        class="btn-secondary rounded-xl py-2.5 text-xs sm:text-sm font-bold active:scale-[0.97] transition">
+        ↩️ 悔棋
+      </button>
+      <button id="resetBtn" type="button"
+        class="btn-secondary rounded-xl py-2.5 text-xs sm:text-sm font-bold active:scale-[0.97] transition">
+        🔄 再戰一局
+      </button>
+      <button id="soundBtn" type="button"
+        class="btn-secondary rounded-xl py-2.5 text-xs sm:text-sm font-bold active:scale-[0.97] transition">
+        🔊 音效：開
+      </button>
+    </section>
+
+    <!-- 可摺疊 PeerJS 網路小提示 -->
+    <details class="card rounded-2xl px-3.5 py-2.5 text-xs text-[#5d4e40]">
+      <summary class="cursor-pointer font-bold select-none text-[#7a5a32]">
+        💡 連線小提示（兩台手機在不同網路連不上時怎麼辦？）
+      </summary>
+      <p class="mt-2 leading-relaxed">
+        本遊戲使用 <strong>PeerJS（WebRTC 點對點連線）</strong>，不需要自架伺服器，因此可完全託管在 GitHub Pages 上。
+        若兩台手機分別使用不同電信的 4G／5G 網路而卡在「連線中」或無法連線，通常是電信 NAT 防火牆限制；建議將其中一台或兩台切換到 Wi-Fi 後重新建立／加入房間，通常即可順利連線。
+      </p>
+    </details>
+  </div>
+
+  <!-- 線上請求確認彈窗（悔棋 / 再戰） -->
+  <div id="requestModal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div class="card rounded-2xl p-5 max-w-xs w-full text-center flex flex-col gap-4 bg-[#fffcf5]">
+      <div id="requestModalTitle" class="serif-title text-lg font-bold text-[#2c241d]">對手提出請求</div>
+      <div id="requestModalDesc" class="text-sm text-[#5d4e40]">是否同意？</div>
+      <div class="grid grid-cols-2 gap-2.5">
+        <button id="requestRejectBtn" type="button"
+          class="btn-secondary rounded-xl py-2.5 text-sm font-bold">
+          拒絕
+        </button>
+        <button id="requestAcceptBtn" type="button"
+          class="btn-primary rounded-xl py-2.5 text-sm font-bold">
+          同意
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 提示訊息 Toast -->
+  <div id="toast" class="toast pointer-events-none fixed left-1/2 bottom-6 -translate-x-1/2 z-50 opacity-0 translate-y-2 bg-[#2c241d] text-[#fffaf2] px-4 py-2 rounded-full text-xs sm:text-sm font-bold shadow-xl whitespace-nowrap">
+    訊息
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // ============================================================
+      // 常數與遊戲狀態
+      // ============================================================
+      const BOARD_SIZE = 15;
+      const EMPTY = 0;
+      const BLACK = 1;
+      const WHITE = 2;
+      const PEER_PREFIX = 'gomoku-room-';
+
+      const state = {
+        mode: 'online',        // 'online' | 'local'
+        board: [],
+        history: [],           // [{ row, col, color }]
+        currentPlayer: BLACK,
+        gameOver: false,
+        winner: 0,             // 0 = none/draw, 1 = black, 2 = white
+        winningLine: [],       // [{ row, col }]
+        scores: { black: 0, white: 0, draw: 0 },
+        soundEnabled: true,
+
+        // PeerJS 連線狀態
+        peer: null,
+        conn: null,
+        isHost: false,
+        myColor: BLACK,        // 線上模式下自己的顏色（開房預設黑，再戰互換）
+        roomCode: '',
+        connStatus: 'offline', // 'offline' | 'waiting' | 'connecting' | 'online' | 'error'
+        createRetries: 0,
+        pendingRequestType: null // 'undo' | 'reset' | null
+      };
+
+      // DOM 元素
+      const el = {
+        modeOnlineBtn: document.getElementById('modeOnlineBtn'),
+        modeLocalBtn: document.getElementById('modeLocalBtn'),
+        onlineLobby: document.getElementById('onlineLobby'),
+        lobbyControls: document.getElementById('lobbyControls'),
+        roomCodeDisplay: document.getElementById('roomCodeDisplay'),
+        roomCodeText: document.getElementById('roomCodeText'),
+        copyCodeBtn: document.getElementById('copyCodeBtn'),
+        createRoomBtn: document.getElementById('createRoomBtn'),
+        joinCodeInput: document.getElementById('joinCodeInput'),
+        joinRoomBtn: document.getElementById('joinRoomBtn'),
+        leaveRoomBtn: document.getElementById('leaveRoomBtn'),
+        statusDot: document.getElementById('statusDot'),
+        statusText: document.getElementById('statusText'),
+        turnStoneIcon: document.getElementById('turnStoneIcon'),
+        myRoleBadge: document.getElementById('myRoleBadge'),
+        turnText: document.getElementById('turnText'),
+        scoreBlack: document.getElementById('scoreBlack'),
+        scoreWhite: document.getElementById('scoreWhite'),
+        scoreDraw: document.getElementById('scoreDraw'),
+        undoBtn: document.getElementById('undoBtn'),
+        resetBtn: document.getElementById('resetBtn'),
+        soundBtn: document.getElementById('soundBtn'),
+        canvas: document.getElementById('boardCanvas'),
+        requestModal: document.getElementById('requestModal'),
+        requestModalTitle: document.getElementById('requestModalTitle'),
+        requestModalDesc: document.getElementById('requestModalDesc'),
+        requestAcceptBtn: document.getElementById('requestAcceptBtn'),
+        requestRejectBtn: document.getElementById('requestRejectBtn'),
+        toast: document.getElementById('toast')
+      };
+
+      const ctx = el.canvas.getContext('2d');
+      let toastTimer = null;
+      let audioCtx = null;
+
+      // 棋盤幾何資訊（依容器尺寸動態計算）
+      let boardMetrics = { cssSize: 480, padding: 24, cellSize: 30 };
+
+      // ============================================================
+      // 音效（Web Audio API 合成木頭落子聲與勝利和弦）
+      // ============================================================
+      function unlockAudio() {
+        try {
+          if (!audioCtx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (AC) audioCtx = new AC();
+          }
+          if (audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume();
+          }
+        } catch (err) {
+          // 忽略瀏覽器音效限制
+        }
+      }
+
+      function playStoneSound() {
+        if (!state.soundEnabled) return;
+        unlockAudio();
+        if (!audioCtx) return;
+        try {
+          const now = audioCtx.currentTime;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(520, now);
+          osc.frequency.exponentialRampToValueAtTime(160, now + 0.065);
+          gain.gain.setValueAtTime(0.32, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now);
+          osc.stop(now + 0.08);
+        } catch (err) {}
+      }
+
+      function playWinSound() {
+        if (!state.soundEnabled) return;
+        unlockAudio();
+        if (!audioCtx) return;
+        try {
+          const notes = [523.25, 659.25, 783.99, 1046.5];
+          const now = audioCtx.currentTime;
+          notes.forEach((freq, i) => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + i * 0.11);
+            gain.gain.setValueAtTime(0.001, now + i * 0.11);
+            gain.gain.linearRampToValueAtTime(0.18, now + i * 0.11 + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.45);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(now + i * 0.11);
+            osc.stop(now + i * 0.11 + 0.48);
+          });
+        } catch (err) {}
+      }
+
+      // ============================================================
+      // 介面輔助
+      // ============================================================
+      function showToast(msg, duration = 2200) {
+        el.toast.textContent = msg;
+        el.toast.classList.remove('opacity-0', 'translate-y-2');
+        el.toast.classList.add('opacity-100', 'translate-y-0');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          el.toast.classList.add('opacity-0', 'translate-y-2');
+          el.toast.classList.remove('opacity-100', 'translate-y-0');
+        }, duration);
+      }
+
+      function setConnStatus(status, text) {
+        state.connStatus = status;
+        el.statusText.textContent = text;
+        el.statusDot.className = 'dot-status shrink-0';
+        if (status === 'online') el.statusDot.classList.add('dot-online');
+        else if (status === 'waiting' || status === 'connecting') el.statusDot.classList.add('dot-connecting');
+        else if (status === 'error') el.statusDot.classList.add('dot-error');
+        else el.statusDot.classList.add('dot-offline');
+
+        const inRoom = status === 'waiting' || status === 'connecting' || status === 'online';
+        el.leaveRoomBtn.classList.toggle('hidden', !inRoom);
+        el.lobbyControls.classList.toggle('hidden', inRoom);
+        el.roomCodeDisplay.classList.toggle('hidden', !(state.isHost && status === 'waiting'));
+        updateUI();
+      }
+
+      function updateUI() {
+        // 模式按鈕樣式
+        const isOnline = state.mode === 'online';
+        el.modeOnlineBtn.className = isOnline
+          ? 'py-2 rounded-lg text-xs sm:text-sm font-bold transition bg-[#2c241d] text-[#fffaf2] shadow'
+          : 'py-2 rounded-lg text-xs sm:text-sm font-bold transition text-[#6e5f50]';
+        el.modeLocalBtn.className = !isOnline
+          ? 'py-2 rounded-lg text-xs sm:text-sm font-bold transition bg-[#2c241d] text-[#fffaf2] shadow'
+          : 'py-2 rounded-lg text-xs sm:text-sm font-bold transition text-[#6e5f50]';
+        el.onlineLobby.classList.toggle('hidden', !isOnline);
+
+        // 計分板
+        el.scoreBlack.textContent = state.scores.black;
+        el.scoreWhite.textContent = state.scores.white;
+        el.scoreDraw.textContent = state.scores.draw;
+
+        // 當前棋子圖示
+        if (state.currentPlayer === BLACK) {
+          el.turnStoneIcon.className = 'w-6 h-6 rounded-full bg-gradient-to-br from-[#555] to-[#111] shadow border border-black/30 shrink-0';
+        } else {
+          el.turnStoneIcon.className = 'w-6 h-6 rounded-full bg-gradient-to-br from-white to-[#dcdcdc] shadow border border-gray-400 shrink-0';
+        }
+
+        // 角色與回合文字
+        if (!isOnline) {
+          el.myRoleBadge.textContent = '同機雙人模式';
+          if (state.gameOver) {
+            el.turnText.textContent = state.winner === BLACK ? '黑棋獲勝！' : state.winner === WHITE ? '白棋獲勝！' : '平手和局！';
+          } else {
+            el.turnText.textContent = state.currentPlayer === BLACK ? '輪到黑棋落子' : '輪到白棋落子';
+          }
+        } else if (state.connStatus !== 'online') {
+          el.myRoleBadge.textContent = '線上連線模式';
+          el.turnText.textContent = state.connStatus === 'waiting' ? '等待對手加入…' : '尚未連線';
+        } else {
+          const roleText = state.myColor === BLACK ? '你是：執黑先手' : '你是：執白後手';
+          el.myRoleBadge.textContent = `房號 ${state.roomCode}・${roleText}`;
+          if (state.gameOver) {
+            if (state.winner === 0) el.turnText.textContent = '平手和局！';
+            else el.turnText.textContent = state.winner === state.myColor ? '🎉 你贏了！' : '對手獲勝';
+          } else {
+            el.turnText.textContent = state.currentPlayer === state.myColor ? '輪到你下！' : '等待對手落子…';
+          }
+        }
+
+        // 按鈕狀態
+        const canActOnline = !isOnline || state.connStatus === 'online';
+        el.undoBtn.disabled = !canActOnline || state.history.length === 0;
+        el.resetBtn.disabled = !canActOnline;
+        el.soundBtn.textContent = state.soundEnabled ? '🔊 音效：開' : '🔇 音效：關';
+      }
+
+      // ============================================================
+      // 棋盤邏輯
+      // ============================================================
+      function initBoard() {
+        state.board = Array.from({ length: BOARD_SIZE }, () => Array(BOARD_SIZE).fill(EMPTY));
+        state.history = [];
+        state.currentPlayer = BLACK;
+        state.gameOver = false;
+        state.winner = 0;
+        state.winningLine = [];
+        drawBoard();
+        updateUI();
+      }
+
+      function checkWin(row, col, color) {
+        const dirs = [[1, 0], [0, 1], [1, 1], [1, -1]];
+        for (const [dr, dc] of dirs) {
+          const line = [{ row, col }];
+          for (let step = 1; step < 5; step++) {
+            const r = row + dr * step;
+            const c = col + dc * step;
+            if (r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE && state.board[r][c] === color) {
+              line.push({ row: r, col: c });
+            } else break;
+          }
+          for (let step = 1; step < 5; step++) {
+            const r = row - dr * step;
+            const c = col - dc * step;
+            if (r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE && state.board[r][c] === color) {
+              line.push({ row: r, col: c });
+            } else break;
+          }
+          if (line.length >= 5) return line;
+        }
+        return null;
+      }
+
+      function applyMove(row, col, color) {
+        if (state.gameOver) return false;
+        if (row < 0 || row >= BOARD_SIZE || col < 0 || col >= BOARD_SIZE) return false;
+        if (state.board[row][col] !== EMPTY) return false;
+
+        state.board[row][col] = color;
+        state.history.push({ row, col, color });
+        playStoneSound();
+
+        const winLine = checkWin(row, col, color);
+        if (winLine) {
+          state.gameOver = true;
+          state.winner = color;
+          state.winningLine = winLine;
+          if (color === BLACK) state.scores.black += 1;
+          else state.scores.white += 1;
+          playWinSound();
+        } else if (state.history.length >= BOARD_SIZE * BOARD_SIZE) {
+          state.gameOver = true;
+          state.winner = 0;
+          state.scores.draw += 1;
+        } else {
+          state.currentPlayer = color === BLACK ? WHITE : BLACK;
+        }
+
+        drawBoard();
+        updateUI();
+        return true;
+      }
+
+      function applyUndo() {
+        if (state.history.length === 0) return false;
+        const wasGameOver = state.gameOver;
+        const prevWinner = state.winner;
+        const last = state.history.pop();
+        state.board[last.row][last.col] = EMPTY;
+
+        if (wasGameOver) {
+          state.gameOver = false;
+          state.winner = 0;
+          state.winningLine = [];
+          if (prevWinner === BLACK && state.scores.black > 0) state.scores.black -= 1;
+          else if (prevWinner === WHITE && state.scores.white > 0) state.scores.white -= 1;
+          else if (prevWinner === 0 && state.scores.draw > 0) state.scores.draw -= 1;
+        }
+        state.currentPlayer = last.color;
+        drawBoard();
+        updateUI();
+        return true;
+      }
+
+      // ============================================================
+      // 繪製高畫質木紋棋盤
+      // ============================================================
+      function resizeCanvas() {
+        const rect = el.canvas.getBoundingClientRect();
+        const cssSize = Math.max(200, Math.floor(rect.width));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        el.canvas.width = Math.floor(cssSize * dpr);
+        el.canvas.height = Math.floor(cssSize * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const padding = Math.max(16, cssSize * 0.055);
+        const cellSize = (cssSize - padding * 2) / (BOARD_SIZE - 1);
+        boardMetrics = { cssSize, padding, cellSize };
+        drawBoard();
+      }
+
+      function drawBoard() {
+        const { cssSize, padding, cellSize } = boardMetrics;
+
+        // 木紋底色
+        const grad = ctx.createLinearGradient(0, 0, cssSize, cssSize);
+        grad.addColorStop(0, '#ebd09e');
+        grad.addColorStop(0.5, '#dfb87c');
+        grad.addColorStop(1, '#d3a664');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, cssSize, cssSize);
+
+        // 細微木紋線條
+        ctx.strokeStyle = 'rgba(130, 88, 40, 0.09)';
+        ctx.lineWidth = 1;
+        for (let y = 0; y < cssSize; y += 14) {
+          ctx.beginPath();
+          ctx.moveTo(0, y + Math.sin(y * 0.04) * 3);
+          ctx.bezierCurveTo(cssSize * 0.35, y - 4, cssSize * 0.65, y + 4, cssSize, y);
+          ctx.stroke();
+        }
+
+        // 15x15 格線
+        ctx.strokeStyle = 'rgba(58, 38, 18, 0.82)';
+        ctx.lineWidth = 1;
+        for (let i = 0; i < BOARD_SIZE; i++) {
+          const pos = padding + i * cellSize;
+          // 橫線
+          ctx.beginPath();
+          ctx.moveTo(padding, pos);
+          ctx.lineTo(cssSize - padding, pos);
+          ctx.stroke();
+          // 直線
+          ctx.beginPath();
+          ctx.moveTo(pos, padding);
+          ctx.lineTo(pos, cssSize - padding);
+          ctx.stroke();
+        }
+
+        // 天元與星位
+        const stars = [[3, 3], [3, 11], [11, 3], [11, 11], [7, 7]];
+        ctx.fillStyle = '#3a2612';
+        for (const [r, c] of stars) {
+          ctx.beginPath();
+          ctx.arc(padding + c * cellSize, padding + r * cellSize, Math.max(2.6, cellSize * 0.11), 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 繪製所有棋子
+        const stoneRadius = cellSize * 0.44;
+        for (let r = 0; r < BOARD_SIZE; r++) {
+          for (let c = 0; c < BOARD_SIZE; c++) {
+            const val = state.board[r][c];
+            if (val === EMPTY) continue;
+            const x = padding + c * cellSize;
+            const y = padding + r * cellSize;
+
+            // 陰影
+            ctx.beginPath();
+            ctx.arc(x + stoneRadius * 0.08, y + stoneRadius * 0.12, stoneRadius, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(30, 18, 8, 0.34)';
+            ctx.fill();
+
+            // 棋子漸層
+            ctx.beginPath();
+            ctx.arc(x, y, stoneRadius, 0, Math.PI * 2);
+            const sGrad = ctx.createRadialGradient(
+              x - stoneRadius * 0.32, y - stoneRadius * 0.32, stoneRadius * 0.1,
+              x, y, stoneRadius
+            );
+            if (val === BLACK) {
+              sGrad.addColorStop(0, '#666666');
+              sGrad.addColorStop(0.35, '#2b2b2b');
+              sGrad.addColorStop(1, '#0c0c0c');
+            } else {
+              sGrad.addColorStop(0, '#ffffff');
+              sGrad.addColorStop(0.6, '#f0f0f0');
+              sGrad.addColorStop(1, '#c9c9c9');
+            }
+            ctx.fillStyle = sGrad;
+            ctx.fill();
+
+            if (val === WHITE) {
+              ctx.strokeStyle = 'rgba(120, 120, 120, 0.45)';
+              ctx.lineWidth = 0.8;
+              ctx.stroke();
+            }
+          }
+        }
+
+        // 最後一手紅點標記
+        if (state.history.length > 0) {
+          const last = state.history[state.history.length - 1];
+          const lx = padding + last.col * cellSize;
+          const ly = padding + last.row * cellSize;
+          ctx.beginPath();
+          ctx.arc(lx, ly, Math.max(3, stoneRadius * 0.24), 0, Math.PI * 2);
+          ctx.fillStyle = '#c83328';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+
+        // 五連珠金色高亮連線與光環
+        if (state.winningLine.length >= 5) {
+          ctx.save();
+          ctx.strokeStyle = '#ffd55a';
+          ctx.lineWidth = Math.max(3, cellSize * 0.14);
+          ctx.shadowColor = '#f59e0b';
+          ctx.shadowBlur = 12;
+
+          for (const p of state.winningLine) {
+            ctx.beginPath();
+            ctx.arc(padding + p.col * cellSize, padding + p.row * cellSize, stoneRadius * 1.06, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+
+      // 棋盤點擊處理
+      el.canvas.addEventListener('click', (e) => {
+        unlockAudio();
+        if (state.gameOver) return;
+
+        if (state.mode === 'online') {
+          if (state.connStatus !== 'online') {
+            showToast('請先建立房間或輸入房號連線');
+            return;
+          }
+          if (state.currentPlayer !== state.myColor) {
+            showToast('現在輪到對手落子');
+            return;
+          }
+        }
+
+        const rect = el.canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const { padding, cellSize } = boardMetrics;
+        const col = Math.round((x - padding) / cellSize);
+        const row = Math.round((y - padding) / cellSize);
+
+        if (row < 0 || row >= BOARD_SIZE || col < 0 || col >= BOARD_SIZE) return;
+        if (state.board[row][col] !== EMPTY) return;
+
+        const color = state.currentPlayer;
+        if (applyMove(row, col, color)) {
+          if (state.mode === 'online') {
+            sendMsg({ type: 'move', row, col });
+          }
+        }
+      });
+
+      // ============================================================
+      // PeerJS 連線管理
+      // ============================================================
+      function destroyPeer() {
+        try {
+          if (state.conn) {
+            state.conn.close();
+            state.conn = null;
+          }
+        } catch (e) {}
+        try {
+          if (state.peer) {
+            state.peer.destroy();
+            state.peer = null;
+          }
+        } catch (e) {}
+        state.roomCode = '';
+        state.isHost = false;
+        hideRequestModal();
+      }
+
+      function sendMsg(payload) {
+        if (state.conn && state.conn.open) {
+          try {
+            state.conn.send(payload);
+          } catch (err) {
+            showToast('傳送訊息失敗，請檢查連線');
+          }
+        }
+      }
+
+      function setupConnection(conn) {
+        state.conn = conn;
+
+        conn.on('open', () => {
+          setConnStatus('online', `已連線！房間 ${state.roomCode}`);
+          initBoard();
+          if (state.isHost) {
+            state.myColor = BLACK;
+            sendMsg({
+              type: 'state_sync',
+              guestColor: WHITE,
+              scores: state.scores
+            });
+            showToast('對手已加入！你執黑先手');
+          } else {
+            state.myColor = WHITE;
+            showToast('已加入房間！你執白後手');
+          }
+          updateUI();
+        });
+
+        conn.on('data', (data) => {
+          if (!data || typeof data !== 'object') return;
+          switch (data.type) {
+            case 'move':
+              applyMove(data.row, data.col, state.currentPlayer);
+              break;
+            case 'undo_request':
+              openRequestModal('undo', '對手請求悔棋', '是否同意對手撤回最後一步棋？');
+              break;
+            case 'undo_accept':
+              applyUndo();
+              showToast('對手已同意悔棋');
+              break;
+            case 'undo_reject':
+              showToast('對手拒絕了悔棋請求');
+              break;
+            case 'reset_request':
+              openRequestModal('reset', '對手邀請再戰一局', '同意後將清空棋盤並互換黑白先後手。');
+              break;
+            case 'reset_accept':
+              performRematchSwap();
+              showToast('已開始新對局，黑白互換！');
+              break;
+            case 'state_sync':
+              if (data.guestColor) state.myColor = data.guestColor;
+              if (data.scores) state.scores = data.scores;
+              initBoard();
+              break;
+          }
+        });
+
+        conn.on('close', () => {
+          state.conn = null;
+          setConnStatus('error', '對手已離開房間或連線中斷');
+          showToast('對手已斷線');
+        });
+
+        conn.on('error', () => {
+          setConnStatus('error', '連線發生錯誤，請重新連線');
+        });
+      }
+
+      function createRoom() {
+        if (typeof Peer === 'undefined') {
+          showToast('PeerJS 載入失敗，請確認網路連線');
+          return;
+        }
+        destroyPeer();
+        state.isHost = true;
+        state.myColor = BLACK;
+        const code = String(Math.floor(1000 + Math.random() * 9000));
+        state.roomCode = code;
+        el.roomCodeText.textContent = code;
+        setConnStatus('waiting', '等待對手輸入房號加入...');
+
+        try {
+          const peer = new Peer(PEER_PREFIX + code);
+          state.peer = peer;
+
+          peer.on('open', () => {
+            state.createRetries = 0;
+            el.roomCodeText.textContent = code;
+            setConnStatus('waiting', '等待對手輸入房號加入...');
+          });
+
+          peer.on('connection', (conn) => {
+            if (state.conn && state.conn.open) {
+              conn.close();
+              return;
+            }
+            setupConnection(conn);
+          });
+
+          peer.on('error', (err) => {
+            if (err.type === 'unavailable-id' && state.createRetries < 5) {
+              state.createRetries += 1;
+              createRoom();
+              return;
+            }
+            setConnStatus('error', '建立房間失敗，請重試');
+            showToast('建立房間失敗：' + (err.type || '未知錯誤'));
+          });
+        } catch (err) {
+          setConnStatus('error', '建立房間時發生例外');
+        }
+      }
+
+      function joinRoom() {
+        if (typeof Peer === 'undefined') {
+          showToast('PeerJS 載入失敗，請確認網路連線');
+          return;
+        }
+        const code = el.joinCodeInput.value.replace(/\D/g, '').slice(0, 4);
+        if (code.length !== 4) {
+          showToast('請輸入完整的 4 碼數字房號');
+          return;
+        }
+        destroyPeer();
+        state.isHost = false;
+        state.myColor = WHITE;
+        state.roomCode = code;
+        setConnStatus('connecting', `正在連線至房間 ${code}...`);
+
+        try {
+          const peer = new Peer();
+          state.peer = peer;
+
+          peer.on('open', () => {
+            const conn = peer.connect(PEER_PREFIX + code, { reliable: true });
+            setupConnection(conn);
+          });
+
+          peer.on('error', (err) => {
+            if (err.type === 'peer-unavailable') {
+              setConnStatus('error', '找不到此房號，請確認對方是否已建立房間');
+              showToast('找不到此房號，請確認對方是否已建立房間', 2800);
+            } else {
+              setConnStatus('error', '連線失敗，請稍後再試');
+              showToast('連線錯誤：' + (err.type || '未知錯誤'));
+            }
+          });
+        } catch (err) {
+          setConnStatus('error', '無法初始化連線');
+        }
+      }
+
+      function performRematchSwap() {
+        if (state.mode === 'online') {
+          state.myColor = state.myColor === BLACK ? WHITE : BLACK;
+        }
+        initBoard();
+      }
+
+      // 請求確認彈窗
+      function openRequestModal(type, title, desc) {
+        state.pendingRequestType = type;
+        el.requestModalTitle.textContent = title;
+        el.requestModalDesc.textContent = desc;
+        el.requestModal.classList.remove('hidden');
+      }
+
+      function hideRequestModal() {
+        state.pendingRequestType = null;
+        el.requestModal.classList.add('hidden');
+      }
+
+      // ============================================================
+      // 事件綁定
+      // ============================================================
+      el.modeOnlineBtn.addEventListener('click', () => {
+        state.mode = 'online';
+        initBoard();
+        updateUI();
+      });
+
+      el.modeLocalBtn.addEventListener('click', () => {
+        state.mode = 'local';
+        if (state.connStatus !== 'offline') {
+          destroyPeer();
+          setConnStatus('offline', '未連線 — 建立房間或輸入房號');
+        }
+        initBoard();
+        updateUI();
+      });
+
+      el.createRoomBtn.addEventListener('click', createRoom);
+      el.joinRoomBtn.addEventListener('click', joinRoom);
+      el.joinCodeInput.addEventListener('input', () => {
+        el.joinCodeInput.value = el.joinCodeInput.value.replace(/\D/g, '').slice(0, 4);
+      });
+      el.joinCodeInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') joinRoom();
+      });
+
+      el.leaveRoomBtn.addEventListener('click', () => {
+        destroyPeer();
+        setConnStatus('offline', '已離開房間');
+        initBoard();
+      });
+
+      el.copyCodeBtn.addEventListener('click', () => {
+        if (!state.roomCode) return;
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = state.roomCode;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          showToast(`已複製房號：${state.roomCode}`);
+        } catch (err) {
+          showToast(`房號：${state.roomCode}`);
+        }
+      });
+
+      el.undoBtn.addEventListener('click', () => {
+        if (state.history.length === 0) return;
+        if (state.mode === 'online') {
+          sendMsg({ type: 'undo_request' });
+          showToast('已送出悔棋請求，等待對手回應');
+        } else {
+          applyUndo();
+        }
+      });
+
+      el.resetBtn.addEventListener('click', () => {
+        if (state.mode === 'online') {
+          sendMsg({ type: 'reset_request' });
+          showToast('已送出再戰請求，等待對手回應');
+        } else {
+          initBoard();
+          showToast('已開始新對局');
+        }
+      });
+
+      el.soundBtn.addEventListener('click', () => {
+        state.soundEnabled = !state.soundEnabled;
+        updateUI();
+        if (state.soundEnabled) playStoneSound();
+      });
+
+      el.requestAcceptBtn.addEventListener('click', () => {
+        const type = state.pendingRequestType;
+        hideRequestModal();
+        if (type === 'undo') {
+          applyUndo();
+          sendMsg({ type: 'undo_accept' });
+        } else if (type === 'reset') {
+          performRematchSwap();
+          sendMsg({ type: 'reset_accept' });
+          showToast('已開始新對局，黑白互換！');
+        }
+      });
+
+      el.requestRejectBtn.addEventListener('click', () => {
+        const type = state.pendingRequestType;
+        hideRequestModal();
+        if (type === 'undo') sendMsg({ type: 'undo_reject' });
+      });
+
+      window.addEventListener('resize', resizeCanvas);
+      window.addEventListener('load', () => {
+        initBoard();
+        resizeCanvas();
+        updateUI();
+      });
+    })();
+  </script>
+</body>
+</html>
